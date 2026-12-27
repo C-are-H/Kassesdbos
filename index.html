@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Deckel</title>
+<style>
+:root{--bg:#12302b;--panel:#1c423a;--card:#efe6d2;--ink:#17231f;--text:#f4f1e8;--amber:#f2b233;--red:#a93226}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:17px/1.3 "Avenir Next",system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+button,input,select{font:inherit;border:0;border-radius:10px;padding:12px;min-height:48px}
+button{cursor:pointer;background:var(--panel);color:var(--text);touch-action:manipulation}
+button.on{background:var(--amber);color:var(--ink);font-weight:700}
+button.main{background:var(--amber);color:var(--ink);font-weight:700}
+#app{display:grid;height:100%;gap:10px;padding:10px;grid-template:minmax(0,1fr) auto/230px 160px minmax(0,1fr);grid-template-areas:"tabs cats drinks" "tabs cats bill"}
+nav,#drinks,#lines{overflow:auto;display:flex;gap:8px}
+#tabs{grid-area:tabs;flex-direction:column;border-right:2px solid var(--panel);padding-right:10px}
+#cats{grid-area:cats;flex-direction:column}
+#tabs button{display:flex;justify-content:space-between;gap:8px;text-align:left;flex:none}
+#cats button{flex:none;min-height:52px}
+#drinks{grid-area:drinks;display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));align-content:start}
+#drinks button{background:var(--card);color:var(--ink);min-height:96px;text-align:left;display:flex;flex-direction:column;justify-content:space-between;font-weight:700}
+#drinks small{font-weight:400;font-size:16px}
+#bill{grid-area:bill;background:var(--card);color:var(--ink);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:8px;max-height:52vh;min-height:0}
+#lines{flex-direction:column;gap:4px;min-height:0}
+.row{display:flex;align-items:center;gap:8px}
+.row span{flex:1}
+.row button{background:#d9cdb0;color:var(--ink);min-width:48px}
+#bill .row button.main{background:var(--bg);color:var(--text)}
+#total{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums}
+#round{background:var(--amber);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:4px;flex:none}
+#status{font-size:13px;opacity:.75;margin-top:auto;padding-top:8px}
+dialog{border:0;border-radius:18px;padding:20px;width:min(92vw,380px);background:var(--card);color:var(--ink)}
+dialog::backdrop{background:#000a}
+dialog form{display:flex;flex-direction:column;gap:10px}
+dialog input{border:2px solid var(--bg)}
+dialog button{background:#d9cdb0;color:var(--ink)}
+dialog button.main{background:var(--bg);color:var(--text)}
+@media(max-width:700px) and (orientation:portrait){
+#app{grid-template:auto auto minmax(0,1fr) auto/minmax(0,1fr);grid-template-areas:"tabs" "cats" "drinks" "bill"}
+#tabs,#cats{flex-direction:row;border:0;padding:0}
+#tabs button,#cats button{white-space:nowrap;min-height:48px}
+#status{margin:0;align-self:center;white-space:nowrap}
+#bill{max-height:46vh}
+#drinks{grid-template-columns:1fr 1fr}
+}
+@media(orientation:landscape){
+body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+#app{gap:8px;padding:8px;grid-template:minmax(0,1fr)/142px 128px minmax(0,1fr) clamp(230px,27vw,320px);grid-template-areas:"tabs cats drinks bill"}
+#tabs{padding-right:8px}
+#tabs button,#cats button{padding:8px;font-size:16px;overflow-wrap:anywhere}
+#drinks{grid-template-columns:repeat(auto-fill,minmax(115px,1fr));grid-auto-rows:max-content}
+#drinks button{min-height:80px;padding:10px;overflow-wrap:anywhere}
+#bill{max-height:none;padding:10px}
+#bill .row{flex-wrap:wrap;justify-content:flex-end}
+#lines{flex:1}
+#lines .row span{min-width:100px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+<nav id="tabs" aria-label="Offene Deckel"></nav>
+<nav id="cats" aria-label="Kategorien"></nav>
+<main id="drinks"></main>
+<section id="bill"></section>
+</div>
+<dialog id="dlg"></dialog>
+<script type="module">
+// 1) Für die Synchronisierung hier die Firebase-Konfiguration eintragen (sonst Demo-Modus)
+const FIREBASE = {
+  apiKey: "AIzaSyBic_T03-lw7thaGvSHSZzZuNuMVcOvXF0",
+  authDomain: "kasse-sdb.firebaseapp.com",
+  databaseURL: "https://kasse-sdb-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "kasse-sdb",
+  storageBucket: "kasse-sdb.firebasestorage.app",
+  messagingSenderId: "389675672876",
+  appId: "1:389675672876:web:475e849760af3ebce93889"
+};
+
+// 2) Getränke, Preise in Cent
+const list = (price,names) => names.split("|").map(n=>[n,price]);
+const MENU = {
+  "Vom Fass":[["Bitburger 0,3",390],["Bitburger 0,4",490],["Gaffel Kölsch 0,2",230],["Kranz Kölsch",2300],["Surferbier 0,5",720]],
+  "Flaschenbier":[["Beck's 0,33",320],["Beck's Green Lemon 0,33",320],["Diebels Alt 0,33",340],["Diebels Alt-Schuss 0,4",490],["Desperados 0,33",430],["Benediktiner Hell 0,5",490],["Bitburger Alkoholfrei 0,33",320]],
+  "Weizen":list(490,"Benediktiner Weizen 0,5|Benediktiner Weizen dunkel 0,5|Erdinger Alkoholfrei 0,5"),
+  "Alkoholfrei":[...list(260,"Coca-Cola 0,3|Coca-Cola Zero 0,3|Sprite 0,3|Fanta 0,3|Apfelschorle 0,3"),
+    ...list(290,"Flensburger Wasser 0,33|Ginger Ale 0,2|Tonic Water 0,2|Bitter Lemon 0,2|Orangensaft 0,2|Apfelsaft 0,2|Kirschsaft 0,2|Bananensaft 0,2|Maracujasaft 0,2"),
+    ["Afri Cola 0,2",280],["Red Bull 0,25",400]],
+  "Heißes":[["Espresso",200],["Kaffee",250],["Pralinchen",430]],
+  "Wein & Spritz":[["Weinschorle 0,2",490],["Grauburgunder 0,2",550],["Spätburgunder 0,2",690],["Scavi+Ray Hugo 0,2",550],["Prosecco Glas",690],["Prosecco Flasche",2980],
+    ...list(740,"Lillet Wild Berry|Lillet Wild Peach|Aperol Spritz")],
+  "Cocktails":list(740,"Long Island Ice Tea|Zombie|Touch Down|Bahama Mama|Bikers Punch|Tequila Sunrise|Appletini CS"),
+  "Longdrinks":[...list(530,"Havana 7 + Cola 2cl|Jack Daniels + Cola 2cl|Tanqueray + Tonic 2cl"),
+    ...list(790,"Havana 7 + Cola 4cl|Jack Daniels + Cola 4cl|Tanqueray + Tonic 4cl")],
+  "Mixgetränke":[["Korn-Cola",370],["Emscher Wasser",390],["Pussy Ahoi",420],["Solero",520],["Flying Hirsch",450]],
+  "Shots":[...list(200,"Polar|Pfeffi|Apfelkorn|Greenpower|Mexikaner|Apfelstrudel"),
+    ...list(230,"Korn|Ficken|Entenpopo|Affenpopo|Ouzo|Jägermeister|Sambuca|Tequila Silver|Tequila Gold|Underberg|Kümmerling|Mettinger"),
+    ["Korn Ahoi",290],["Prinz Hausschnaps",300],["Ramazotti",300],["Essacher Luft",400]]
+};
+// Longdrinks: Spirituose antippen, dann Mischgetränk und Größe wählen
+const SPIRITS = "Bacardi|Bacardi Razz|Havana Club 3|Captain Morgan|Smirnoff Vodka|Jim Beam|Ballantines|Heydt Gutskorn|Polar Passionfruit|Licor 43|Malibu|Aperol|Lillet|Osborne Veterano|Prinz Hausschnaps|Batida de Coco|Amaretto|Ouzo 12|Jägermeister|Entenpopo|Affenpopo|Tequila Silver|Tequila Gold|Ramazotti|Gordons Gin|Southern Comfort|Mariacron|Sambuca|Pernod".split("|");
+const MIXERS = "Cola|Orangensaft|Apfelsaft|Kirschsaft|Bananensaft|Maracujasaft|Ginger Ale|Tonic|Bitter Lemon|Red Bull".split("|");
+
+const $ = id => document.getElementById(id);
+const eur = c => (c/100).toLocaleString("de-DE",{style:"currency",currency:"EUR"});
+const el = (tag, props={}, ...kids) => { const e=Object.assign(document.createElement(tag),props); e.append(...kids); return e; };
+const btn = (text, onclick, cls="") => el("button",{type:"button",onclick,className:cls},text);
+const sum = items => Object.values(items||{}).reduce((s,l)=>s+l.p*l.q,0);
+
+// Umsatzwirksam ist alles außer Überträgen alter Deckel
+const counted = items => Object.values(items||{}).reduce((s,l)=>s+(l.old?0:l.p*l.q),0);
+let sales={}, tabs={}, direct={items:{}}, active=null, cat=Object.keys(MENU)[0], online="Demo-Modus, nur dieses Gerät", store;
+
+// Der offene Tag läuft, bis er manuell beendet wird
+const current = () => {
+  const k=Object.keys(sales).sort().at(-1);
+  if(k&&!sales[k]._end) return k;
+  return "d"+String((parseInt(k?.slice(1))||0)+1).padStart(6,"0");
+};
+const uid = () => Date.now()+Math.random().toString(36).slice(2,6);
+
+// Menge eines Getränks ändern
+const times = l => { const t=[...(l?.t||[])]; while(t.length<(l?.q||0)) t.unshift(0); return t; };
+const change = (name,price,d,added=Array(Math.max(d,0)).fill(Date.now())) => tab => {
+  const items = tab.items || (tab.items={});
+  const key = encodeURIComponent(name+"|"+price).replaceAll(".","%2E");
+  const q = (items[key]?.q||0)+d;
+  const t=d>0?[...times(items[key]),...added]:times(items[key]).slice(0,q);
+  if(q>0) items[key]={n:name,p:price,q,t}; else delete items[key];
+  return tab;
+};
+// Änderung auf die noch nicht gebuchte Runde eines Deckels anwenden
+const inRound = fn => tab => { const r={items:tab.round||{}}; fn(r); tab.round=r.items; return tab; };
+const hasRound = tab => Object.keys(tab?.round||{}).length>0;
+const commit = tab => {
+  for(const l of Object.values(tab.round||{})) change(l.n,l.p,l.q,times(l))(tab);
+  delete tab.round; return tab;
+};
+function add(name,price,d=1){
+  if(active) store.update(active, inRound(change(name,price,d)));
+  else { change(name,price,d)(direct); render(); }
+}
+
+function demoStore(){
+  const mem={};
+  const load=k=>{ try{ return JSON.parse(localStorage.getItem(k))||mem[k]||{} }catch{ return mem[k]||{} } };
+  const save=(k,v)=>{ mem[k]=v; try{ localStorage.setItem(k,JSON.stringify(v)) }catch{} sync(); };
+  const sync=()=>{ tabs=load("deckel"); sales=load("umsatz"); render(); };
+  addEventListener("storage",sync);
+  tabs=load("deckel"); sales=load("umsatz");
+  return {
+    create:(id,t)=>save("deckel",{...load("deckel"),[id]:t}),
+    update:async(id,fn)=>{ const d=load("deckel"); if(!d[id]) return false;
+      const r=fn(d[id]); if(r===false) return false;
+      if(r===null) delete d[id]; save("deckel",d); return true; },
+    remove:id=>{ const d=load("deckel"); delete d[id]; save("deckel",d); },
+    sale:(day,id,v)=>{ const d=load("umsatz"); (d[day]||={})[id]=v; save("umsatz",d); }
+  };
+}
+
+async function fireStore(){
+  const base="https://www.gstatic.com/firebasejs/10.12.2/firebase-";
+  const [A,Au,D]=await Promise.all(["app","auth","database"].map(m=>import(base+m+".js")));
+  const app=A.initializeApp(FIREBASE), auth=Au.getAuth(app), db=D.getDatabase(app);
+  const path=id=>D.ref(db,"tabs/"+id);
+  const fail=e=>ask("Speichern fehlgeschlagen: "+e.message);
+  let stop=[];
+  Au.onAuthStateChanged(auth,user=>{
+    stop.forEach(f=>f()); stop=[];
+    if(!user) return ask("Anmelden",[["mail","E-Mail","email"],["pw","Passwort","password"]],"Anmelden",
+      v=>Au.signInWithEmailAndPassword(auth,v.mail,v.pw).catch(e=>ask("Anmeldung fehlgeschlagen. Seite neu laden und erneut versuchen.")));
+    $("dlg").close();
+    stop=[
+      D.onValue(D.ref(db,"tabs"),s=>{ tabs=s.val()||{}; render(); },fail),
+      D.onValue(D.ref(db,"sales"),s=>{ sales=s.val()||{}; },fail),
+      D.onValue(D.ref(db,".info/connected"),s=>{ online=s.val()?"Verbunden":"Offline, nicht neu laden"; render(); })
+    ];
+  });
+  return {
+    create:(id,t)=>D.set(path(id),t).catch(fail),
+    update:(id,fn)=>{ let ok=false;
+      return D.runTransaction(path(id),t=>{ ok=false; if(!t) return t;
+        const r=fn(t); if(r===false) return; ok=true; return r; })
+        .then(res=>res.committed&&ok).catch(fail); },
+    sale:(day,id,v)=>D.set(D.ref(db,"sales/"+day+"/"+id),v).catch(fail),
+    remove:id=>D.remove(path(id)).catch(fail)
+  };
+}
+
+// Dialog mit optionalen Eingabefeldern
+function ask(title,fields=[],ok="OK",done=()=>{}){
+  const d=$("dlg"), inputs=fields.map(([name,placeholder,type="text"])=>el("input",{name,placeholder,type,required:true,autocomplete:"off"}));
+  const form=el("form",{method:"dialog"},el("h2",{textContent:title}),...inputs,
+    el("button",{className:"main",value:"ok"},ok), btn("Abbrechen",()=>d.close()));
+  form.onsubmit=()=>done(Object.fromEntries(inputs.map(i=>[i.name,i.value.trim()])));
+  d.replaceChildren(form); d.close(); d.showModal();
+}
+
+function newTab(){
+  ask("Neuer Deckel",[["name","Tisch oder Name"]],"Anlegen",({name})=>{
+    if(!name) return;
+    const found=Object.keys(tabs).find(id=>tabs[id].name.toLowerCase()===name.toLowerCase());
+    const id=found||"t"+uid();
+    active=id;
+    if(!found) store.create(id,{name});
+    // Offene Direktbestellung auf den Deckel übernehmen
+    for(const l of Object.values(direct.items)) store.update(id,inRound(change(l.n,l.p,l.q,times(l))));
+    direct={items:{}}; render();
+  });
+}
+
+function rename(){
+  const id=active;
+  ask("Deckel umbenennen",[["name","Neuer Tisch oder Name"]],"Speichern",async({name})=>{
+    if(!name) return;
+    if(Object.keys(tabs).some(k=>k!==id&&tabs[k].name.toLowerCase()===name.toLowerCase()))
+      return setTimeout(()=>ask("Den Deckel „"+name+"“ gibt es schon."));
+    if(!await store.update(id,t=>{ t.name=name; return t; })) ask("Der Deckel wurde inzwischen geschlossen.");
+  });
+  $("dlg").querySelector("input").value=tabs[id].name;
+}
+
+function oldTab(){
+  const id=active;
+  ask("Offenen Deckel nachtragen",[["amount","Offener Betrag, z. B. 12,50"]],"Nachtragen",async({amount})=>{
+    const c=Math.round(Number(amount.replace(",","."))*100), at=Date.now();
+    if(!(c>0)) return setTimeout(()=>ask("Bitte einen gültigen Betrag eingeben."));
+    const put=t=>{ t.items||={}; t.items.alt={n:"Offener Deckel (Übertrag)",p:(t.items.alt?.p||0)+c,q:1,t:[at],old:true}; return t; };
+    if(!await store.update(id,put)) ask("Der Deckel wurde inzwischen geschlossen.");
+  });
+}
+
+// Offene Deckel zählen zum laufenden Tag und werden entfernt
+function endDay(){
+  if(online.startsWith("Offline")||online.startsWith("Verbinde")) return ask("Tag kann nur mit Verbindung beendet werden.");
+  if(Object.values(tabs).some(hasRound)) return ask("Es gibt noch nicht gebuchte Runden (mit ● markiert). Bitte erst hinzufügen oder entfernen.");
+  const d=$("dlg"), open=Object.values(tabs).filter(t=>sum(t.items));
+  d.replaceChildren(el("form",{method:"dialog"},
+    el("h2",{textContent:"Tag beenden?"}),
+    ...(open.length?[el("p",{textContent:"Diese offenen Deckel bitte aufschreiben. Sie werden entfernt:"}),...open.map(t=>row(t.name,eur(sum(t.items))))]:[]),
+    btn("Tag beenden",async()=>{
+      d.close();
+      const day=current();
+      for(const id of Object.keys(tabs)){
+        let tab;
+        if(await store.update(id,t=>{ tab=structuredClone(t); return null; }) && sum(tab.items))
+          store.sale(day,uid().replace(".",""),{name:tab.name,total:counted(tab.items),items:tab.items,open:true});
+      }
+      store.sale(day,"_end",Date.now()); render();
+    },"main"), btn("Abbrechen",()=>d.close())));
+  d.close(); d.showModal();
+}
+
+// Getränk, das nicht auf der Karte steht
+function freeDrink(){
+  const id=active;
+  ask("Freie Eingabe",[["name","Getränk"],["price","Preis, z. B. 6,50"]],"Hinzufügen",({name,price})=>{
+    const c=Math.round(Number(price.replace(",","."))*100);
+    if(!name||!(c>0)) return setTimeout(()=>ask("Bitte Name und gültigen Preis eingeben."));
+    active=id; add(name.slice(0,40),c);
+  });
+  $("dlg").querySelector("[name=price]").inputMode="decimal";
+}
+
+function mix(spirit){
+  const id=active, d=$("dlg");
+  const select=el("select",{},...MIXERS.map(m=>el("option",{textContent:m})));
+  const sizes=el("div",{className:"row"});
+  const draw=()=>{
+    const bull=select.value==="Red Bull";
+    sizes.replaceChildren(...[["2cl",bull?430:390],["4cl",bull?650:620]].map(([size,price])=>
+      btn(size.replace("cl"," cl")+": "+eur(price),()=>{ d.close(); active=id; add(spirit+" + "+select.value+" "+size,price); },"main")));
+  };
+  select.onchange=draw; draw();
+  d.replaceChildren(el("form",{onsubmit:e=>e.preventDefault()},el("h2",{textContent:spirit}),select,sizes,btn("Abbrechen",()=>d.close())));
+  d.close(); d.showModal();
+}
+
+function pay(){
+  const id=active, items=structuredClone((id?tabs[id]:direct)?.items||{});
+  const d=$("dlg"), pick={};
+  let split=false, given="";
+  const draw=()=>{
+    const q=k=>split?pick[k]||0:items[k].q;
+    const total=Object.keys(items).reduce((s,k)=>s+items[k].p*q(k),0);
+    const back=el("p",{});
+    const calc=()=>{ const c=Math.round(parseFloat(given.replace(",","."))*100);
+      back.textContent=total&&c>=total?"Rückgeld: "+eur(c-total):""; };
+    const input=el("input",{inputMode:"decimal",placeholder:"Gegeben (optional)",value:given});
+    input.oninput=()=>{ given=input.value; calc(); };
+    const mode=(text,v)=>btn(text,()=>{split=v;given="";draw()},split===v?"main":"");
+    const rows=split?Object.entries(items).map(([k,l])=>el("div",{className:"row"},
+      el("span",{textContent:l.n}), (pick[k]||0)+" / "+l.q,
+      btn("−",()=>{pick[k]=Math.max(0,q(k)-1);draw()}),
+      btn("+",()=>{pick[k]=Math.min(l.q,q(k)+1);draw()}))):[];
+    const ok=btn("Bezahlt",()=>{
+      d.close();
+      const paid={};
+      for(const k in items) if(q(k)) paid[k]={...items[k],q:q(k)};
+      book(id,paid,total);
+    },"main");
+    ok.disabled=!total;
+    d.replaceChildren(el("form",{onsubmit:e=>e.preventDefault()},
+      el("div",{className:"row"},mode("Gesamt",false),mode("Getrennt",true)),
+      ...rows, el("h2",{textContent:"Zu zahlen: "+eur(total)}),input,back,
+      ok,btn("Abbrechen",()=>d.close())));
+    calc();
+  };
+  draw(); d.close(); d.showModal();
+}
+
+// Bezahlte Getränke vom Deckel abziehen und als Umsatz speichern
+async function book(id,paid,total){
+  const name=id?tabs[id]?.name:"Direktverkauf";
+  const take=tab=>{
+    const items=tab.items||{};
+    for(const k in paid){
+      if((items[k]?.q||0)<paid[k].q) return false;
+      const t=times(items[k]);
+      paid[k].t=t.splice(0,paid[k].q);
+      items[k].t=t; items[k].q-=paid[k].q;
+      if(!items[k].q) delete items[k];
+    }
+    return Object.keys(items).length||hasRound(tab)?tab:null;
+  };
+  if(id){
+    if(!await store.update(id,take)) return ask("Nicht gebucht: Der Deckel wurde inzwischen geändert. Bitte prüfen.");
+  } else direct={items:take(direct)?.items||{}};
+  store.sale(current(),uid().replace(".",""),{name,total:counted(paid),items:paid});
+  render();
+}
+
+const total = list => Object.values(list||{}).reduce((s,v)=>s+(v.total||0),0);
+const row = (a,...b) => el("div",{className:"row"},el("span",{textContent:a}),...b);
+const entries = day => Object.entries(sales[day]||{}).filter(([k])=>k!=="_end");
+const paidAt = id => +id.slice(0,13);
+const iso = t => new Date(t).toLocaleDateString("sv");
+const clock = t => new Date(t).toLocaleTimeString("de-DE");
+const date = t => new Date(t).toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit",year:"numeric"});
+
+function show(...nodes){
+  const d=$("dlg");
+  d.replaceChildren(el("form",{method:"dialog"},...nodes,el("button",{className:"main"},"Schließen")));
+  d.close(); d.showModal();
+}
+
+// Datum eines Geschäftstags = Datum seiner ersten Bestellung
+function dayDate(day){
+  const list=entries(day).flatMap(([id,v])=>[paidAt(id),...Object.values(v.items||{}).flatMap(l=>l.t||[])]);
+  if(day===current()) list.push(...Object.values(tabs).flatMap(t=>Object.values(t.items||{}).flatMap(l=>l.t||[])));
+  const known=list.filter(Boolean);
+  return known.length?iso(Math.min(...known)):"";
+}
+
+async function exportCsv(days,name){
+  const rows=[["Tag","Bestelldatum","Bestellzeit","Zahldatum","Zahlzeit","Deckel","Kategorie","Getränk","Preis","Umsatz","Status"]];
+  const num=c=>(c/100).toFixed(2).replace(".",",");
+  const push=(day,deckel,items,paid,open)=>{
+    for(const l of Object.values(items||{})) for(const t of times(l))
+      rows.push([dayDate(day),t?date(t):"",t?clock(t):"",paid?date(paid):"",paid?clock(paid):"",deckel,
+        Object.keys(MENU).find(c=>MENU[c].some(m=>m[0]===l.n))||(l.old?"":/ [24]cl$/.test(l.n)?"Longdrinks":"Freie Eingabe"),l.n,num(l.p),num(l.old?0:l.p),(l.old?"Übertrag, ":"")+(paid?"bezahlt":open||"offen")]);
+  };
+  for(const day of days){
+    for(const [id,v] of entries(day)) push(day,v.name,v.items,v.open?0:paidAt(id),v.open?"offen beim Abschluss":"");
+    if(day===current()) for(const t of Object.values(tabs)) push(day,t.name,t.items);
+  }
+  if(rows.length<2) return ask("Keine Bestellungen in diesem Zeitraum.");
+  const cell=v=>'"'+String(v).replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';
+  const file=new File(["\ufeff"+rows.map(r=>r.map(cell).join(";")).join("\r\n")],name+".csv",{type:"text/csv"});
+  if(navigator.canShare?.({files:[file]})){
+    try{ return await navigator.share({files:[file]}) }catch(e){ if(e.name==="AbortError") return; }
+  }
+  const a=el("a",{href:URL.createObjectURL(file),download:file.name});
+  document.body.append(a); a.click(); a.remove();
+}
+
+function paidList(){
+  const list=entries(current()).filter(e=>!e[1].open).sort((a,b)=>paidAt(b[0])-paidAt(a[0]));
+  show(el("h2",{textContent:"Heute kassiert"}),
+    ...(list.length?list.map(([id,v])=>el("div",{},
+      row(clock(paidAt(id)).slice(0,5)+"  "+v.name,el("strong",{textContent:eur(sum(v.items))})),
+      el("small",{textContent:Object.values(v.items||{}).map(l=>l.q+" × "+l.n).join(", ")})))
+      :[el("p",{textContent:"Noch nichts kassiert."})]),
+    btn("Zurück",revenue));
+}
+
+function exportDialog(){
+  const from=el("input",{type:"date",value:iso(Date.now())}), to=el("input",{type:"date",value:iso(Date.now())});
+  show(el("h2",{textContent:"Zeitraum exportieren"}),el("label",{},"Von ",from),el("label",{},"Bis ",to),
+    btn("CSV exportieren",()=>{
+      const days=[...new Set([...Object.keys(sales),current()])]
+        .filter(k=>{ const x=dayDate(k); return x&&x>=from.value&&x<=to.value; }).sort();
+      exportCsv(days,"umsatz_"+from.value+"_"+to.value);
+    }),btn("Zurück",revenue));
+}
+
+function revenue(){
+  const day=current(), count={};
+  const unpaid=Object.values(tabs).reduce((s,t)=>s+counted(t.items),0);
+  for(const v of [...entries(day).map(e=>e[1]),...Object.values(tabs)])
+    for(const l of Object.values(v.items||{})) if(!l.old) count[l.n]=(count[l.n]||0)+l.q;
+  const earlier=Object.keys(sales).filter(k=>k!==day).sort().reverse();
+  const end=btn("Tag beenden",endDay);
+  end.disabled=!sales[day]&&!Object.keys(tabs).length;
+  show(el("h2",{textContent:"Offener Tag: "+eur(total(sales[day])+unpaid)}),
+    row("Bezahlt",eur(total(sales[day]))), row("Offene Deckel",eur(unpaid)),
+    btn("Kassierte anzeigen",paidList), btn("Zeitraum exportieren",exportDialog), end,
+    el("h3",{textContent:"Getränke"}),
+    ...Object.entries(count).sort((a,b)=>b[1]-a[1]).map(([n,q])=>row(n,q+" ×")),
+    ...(earlier.length?[el("h3",{textContent:"Beendete Tage"})]:[]),
+    ...earlier.map(k=>{ const x=dayDate(k);
+      return row(date(x+"T12:00"),eur(total(sales[k])),btn("Export",()=>exportCsv([k],"umsatz_"+x))); }));
+}
+
+function render(){
+  if(active&&!tabs[active]) active=null;
+  const open=Object.entries(tabs).sort((a,b)=>a[1].name.localeCompare(b[1].name,"de",{numeric:true}));
+  $("tabs").replaceChildren(
+    btn("+ Deckel",newTab,"main"),
+    btn("Direktverkauf",()=>{active=null;render()},active?"":"on"),
+    ...open.map(([id,t])=>{ const b=btn("",()=>{active=id;render()},id===active?"on":"");
+      b.textContent=(hasRound(t)?"● ":"")+t.name; return b; }),
+    btn("Tagesumsatz",revenue),
+    el("div",{id:"status",textContent:online}));
+  $("cats").replaceChildren(...Object.keys(MENU).map(c=>btn(c,()=>{cat=c;render()},c===cat?"on":"")), btn("Freie Eingabe",freeDrink));
+  $("drinks").replaceChildren(...MENU[cat].map(([n,p])=>{ const b=btn("",()=>add(n,p));
+    b.append(el("span",{textContent:n}),el("small",{textContent:eur(p)})); return b; }),
+    ...(cat==="Longdrinks"?SPIRITS.map(n=>{ const b=btn("",()=>mix(n));
+      b.append(el("span",{textContent:n}),el("small",{textContent:"Mischen …"})); return b; }):[]));
+  const tab=active?tabs[active]:direct, lines=Object.values(tab.items||{});
+  const fix=(l,d)=>{ if(active) store.update(active,change(l.n,l.p,d)); else add(l.n,l.p,d); };
+  const round=Object.values((active&&tab.round)||{});
+  const action=round.length?btn("Zum Deckel hinzufügen",()=>store.update(active,commit),"main"):btn(lines.length||!active?"Abkassieren":"Deckel schließen",
+    ()=>{ if(lines.length) pay(); else if(active) store.remove(active); },"main");
+  action.disabled=!active&&!lines.length;
+  $("bill").replaceChildren(
+    el("div",{className:"row"},el("span",{},el("strong",{textContent:active?tab.name:"Direktverkauf"})),
+      ...(active?[btn("Offener Deckel",oldTab), btn("Umbenennen",rename)]:[])),
+    el("div",{id:"lines"},
+      ...(round.length?[el("div",{id:"round"},
+        el("strong",{textContent:"Neue Runde: "+eur(sum(tab.round))}),
+        ...round.map(l=>el("div",{className:"row"},el("span",{textContent:l.q+" × "+l.n}),
+          btn("−",()=>add(l.n,l.p,-1)), btn("+",()=>add(l.n,l.p))))),
+        ...(lines.length?[el("strong",{textContent:"Schon auf dem Deckel"})]:[])]:[]),
+      ...(lines.length?lines.map(l=>el("div",{className:"row"},
+      el("span",{textContent:l.q+" × "+l.n}), eur(l.q*l.p),
+      ...(l.old?[btn("Entfernen",()=>store.update(active,t=>{ delete t.items?.alt; return t; }))]
+        :[btn("−",()=>fix(l,-1)), btn("+",()=>fix(l,1))])))
+      :round.length?[]:[el("p",{textContent:"Getränk antippen, um es zu buchen."})])),
+    el("div",{className:"row"},el("span",{id:"total",textContent:eur(sum(tab.items))}),action));
+}
+
+store = demoStore();
+render();
+if(FIREBASE){ tabs={}; online="Verbinde …"; render(); store=await fireStore(); }
+</script>
+</body>
+</html>
